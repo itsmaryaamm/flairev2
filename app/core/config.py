@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     lithic_api_key: str | None = None
     lithic_base_url: str = "https://sandbox.lithic.com/v1"
     lithic_webhook_secret: str | None = None
+    # One-time virtual cards: each approved purchase gets its own single-use card capped at that amount.
+    one_time_cards: bool = False
+    # Lets the agent read the card number. Only honoured on the Lithic sandbox URL. Off by default.
+    one_time_card_reveal: bool = False
     # Flaire amounts are SAR; Lithic sandbox cards are USD. Halalas are converted to cents at this rate before the issuer is called.
     fx_sar_usd: float = 3.75
 

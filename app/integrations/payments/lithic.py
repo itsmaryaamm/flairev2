@@ -70,6 +70,41 @@ class LithicAdapter:
         # Store the token only. Never the PAN.
         return {"last4": data.get("last_four", "0000"), "provider_token": data["token"], "available_balance": credit_limit}
 
+    def issue_one_time_card(self, purchase_id: str, merchant: str, amount: int) -> PaymentResult:
+        """Issue a SINGLE_USE virtual card capped at this one purchase (amount is SAR halalas, issuer gets USD cents).
+
+        The card closes itself after its first transaction. Only the token, last4 and expiry are returned; the card
+        number is never read here and never stored.
+        """
+        if not self.enabled:
+            return self._result(False, "declined", "lithic_disabled", "No Lithic key configured for this company", halalas=amount)
+        cents = self.to_issuer_amount(amount)
+        body = {"type": "SINGLE_USE", "memo": f"FLAIRE {merchant}"[:50], "spend_limit": cents, "spend_limit_duration": "TRANSACTION", "state": "OPEN"}
+        with self._client() as c:
+            r = c.post("/cards", headers={"Idempotency-Key": f"flaire-otc-{purchase_id}"}, json=body)
+            data = r.json() if r.content else {}
+        if r.status_code >= 400 or not data.get("token"):
+            return self._result(False, "declined", "lithic_error", data.get("message", f"Lithic error {r.status_code}"), raw=data, halalas=amount)
+        raw = {"card_token": data["token"], "last4": data.get("last_four", "0000"), "exp_month": data.get("exp_month"), "exp_year": data.get("exp_year"),
+               "type": "SINGLE_USE", "issuer_amount": cents, "issuer_currency": self.issuer_currency}
+        return self._result(True, "authorized", data["token"], raw=raw, halalas=amount)
+
+    def card_details(self, card_token: str) -> dict | None:
+        """Number, expiry and CVV for a sandbox card, for the agent to type into a checkout. Never stored or logged."""
+        with self._client() as c:
+            r = c.get(f"/cards/{card_token}")
+        if r.status_code >= 400:
+            return None
+        d = r.json()
+        if not d.get("pan"):
+            return None
+        return {"number": d["pan"], "exp_month": d.get("exp_month"), "exp_year": d.get("exp_year"), "cvv": d.get("cvv")}
+
+    def close_card(self, card_token: str) -> bool:
+        with self._client() as c:
+            r = c.patch(f"/cards/{card_token}", json={"state": "CLOSED"})
+        return r.status_code < 400
+
     def _pan(self, c: httpx.Client, card: Card) -> str | None:
         r = c.get(f"/cards/{card.provider_token}")
         if r.status_code >= 400:

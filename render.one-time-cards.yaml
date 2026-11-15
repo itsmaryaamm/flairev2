@@ -1,0 +1,46 @@
+# Second, separate Flaire API for one-time virtual cards (Lithic sandbox). Does NOT touch flaire-api-cmrs.
+# Render: New -> Blueprint -> pick this repo, branch one-time-cards, Blueprint path render.one-time-cards.yaml.
+# Paste LITHIC_API_KEY (sandbox key) and ANTHROPIC_API_KEY in the Render dashboard when asked. Never commit them.
+databases:
+  - name: flaire-otc-db
+    plan: free
+
+services:
+  - type: web
+    name: flaire-otc-api
+    runtime: python
+    branch: one-time-cards
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: ENV
+        value: prod
+      - key: DATABASE_URL
+        fromDatabase:
+          name: flaire-otc-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: RECEIPT_SECRET
+        generateValue: true
+      - key: APP_ENCRYPTION_KEY
+        generateValue: true
+      - key: AUTH_ENGINE
+        value: native
+      - key: ONE_TIME_CARDS
+        value: "true"
+      - key: ONE_TIME_CARD_REVEAL
+        value: "true"
+      - key: LITHIC_BASE_URL
+        value: https://sandbox.lithic.com/v1
+      - key: LITHIC_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: API_BASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: FRONTEND_URL
+        sync: false

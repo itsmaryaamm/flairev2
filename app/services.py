@@ -197,6 +197,16 @@ def execute_payment(db: Session, company: Company, pr: PurchaseRequest, decision
     if card.provider == "paypal" and get_settings().paypal_checkout_approval and pr.approved_by_id is not None:
         return start_paypal_checkout(db, company, pr)
     adapter = get_adapter(card.provider, company)
+    settings = get_settings()
+    if card.provider == "lithic" and settings.one_time_cards and hasattr(adapter, "issue_one_time_card"):
+        # One-time card: a fresh single-use card capped at this purchase. The agent pays the merchant with it; Flaire never holds the number.
+        result = adapter.issue_one_time_card(pr.id, pr.merchant, pr.amount)
+        if result.ok:
+            raw = result.raw or {}
+            pr.decision = {**pr.decision, "one_time_card": {"token": raw.get("card_token"), "last4": raw.get("last4"), "exp_month": raw.get("exp_month"), "exp_year": raw.get("exp_year"), "state": "OPEN"}}
+            audit.record(db, company.id, actor_type="system", actor_id=None, actor_name="payment-service", event="card.one_time_issued",
+                         details={"request_id": pr.id, "card_last4": raw.get("last4"), "amount": pr.amount})
+        return record_payment(db, company, pr, card, agent, dept, result)
     result = adapter.authorize(card, pr.amount, pr.merchant, f"FLAIRE*{pr.merchant}")
     return record_payment(db, company, pr, card, agent, dept, result)
 

@@ -81,6 +81,10 @@ TOOLS = [
      "description": "Current outcome and reasons for one of your purchase requests, for example to see whether a human has approved a pending request. Read only.",
      "annotations": {**_RO, "title": "Check a purchase request"},
      "inputSchema": {"type": "object", "required": ["request_id"], "properties": {"request_id": {"type": "integer", "description": "The request_id returned by request_purchase"}}}},
+    {"name": "get_one_time_card", "title": "Get the one-time card for a paid request",
+     "description": "For an approved purchase paid with a one-time virtual card: returns the single-use card details to type into the merchant checkout. The card works once and only for the approved amount. Sandbox cards do not work at real merchants. Never repeat the card number in chat or store it.",
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False, "title": "Get the one-time card for a paid request"},
+     "inputSchema": {"type": "object", "required": ["request_id"], "properties": {"request_id": {"type": "integer", "description": "The request_id of a completed purchase"}}}},
     {"name": "list_my_requests", "title": "List my purchase requests",
      "description": "Your recent purchase requests with outcome, amount and reasons. Use it before buying something that may already have been requested, and to report spending. Read only.",
      "annotations": {**_RO, "title": "List my purchase requests"},
@@ -174,7 +178,37 @@ def _pr_view(pr: PurchaseRequest) -> dict:
     outcome, label, message = OUTCOMES.get(out["status"], (out["status"], out["status"].replace("_", " ").capitalize(), ""))
     return {"request_id": out["id"], "status": outcome, "outcome": label, "simulated": True, "payment_mode": "sandbox_simulated", "message": message, "internal_status": out["status"], "verdict": out["decision"].get("verdict"), "reasons": out["decision"].get("reasons", []), "flags": out.get("flags", []),
             "payment_error": out["decision"].get("payment_error"), "amount_sar": out["amount"] / 100, "merchant": out["merchant"],
-            "category": out["category"], "created_at": out["created_at"], "approved_by": (out["approved_by"] or {}).get("full_name")}
+            "category": out["category"], "created_at": out["created_at"], "approved_by": (out["approved_by"] or {}).get("full_name"),
+            **_otc_summary(out["decision"])}
+
+
+def _otc_summary(decision: dict) -> dict:
+    otc = (decision or {}).get("one_time_card")
+    if not otc:
+        return {}
+    return {"one_time_card": {"last4": otc.get("last4"), "state": otc.get("state"), "expires": f"{otc.get('exp_month')}/{otc.get('exp_year')}", "use": "single use, capped at the approved amount"}}
+
+
+def _get_one_time_card(db: Session, agent: Agent, args: dict) -> dict:
+    from app.core import audit
+    from app.core.config import get_settings
+    from app.integrations.payments import get_adapter
+    s = get_settings()
+    pr = db.get(PurchaseRequest, int(args.get("request_id", 0)))
+    if not pr or pr.agent_id != agent.id:
+        return _text({"error": "Request not found"}, True)
+    otc = (pr.decision or {}).get("one_time_card")
+    if pr.status != "completed" or not otc:
+        return _text({"error": "No one-time card for this request. It must be approved and paid with a one-time card first."}, True)
+    if not s.one_time_card_reveal or "sandbox" not in s.lithic_base_url:
+        return _text({"error": "Card details are not shown by this server. Only the last 4 digits are available.", "last4": otc.get("last4")}, True)
+    company = db.get(Company, agent.company_id)
+    details = get_adapter("lithic", company).card_details(otc["token"])
+    if not details:
+        return _text({"error": "The card could not be read from the issuer."}, True)
+    audit.record(db, agent.company_id, actor_type="agent", actor_id=agent.id, actor_name=agent.name, event="card.one_time_revealed", details={"request_id": pr.id, "card_last4": otc.get("last4")})
+    db.commit()
+    return _text({"sandbox": True, "note": "Sandbox card. It will not work at real merchants. Do not repeat these numbers in chat.", **details})
 
 
 def _call_tool(db: Session, agent: Agent, name: str, args: dict) -> dict:
@@ -220,6 +254,8 @@ def _call_tool(db: Session, agent: Agent, name: str, args: dict) -> dict:
         if not pr or pr.agent_id != agent.id:
             return _text({"error": "Request not found"}, True)
         return _text(_pr_view(pr))
+    if name == "get_one_time_card":
+        return _get_one_time_card(db, agent, args)
     if name == "list_my_requests":
         limit = max(1, min(int(args.get("limit", 10)), 50))
         rows = db.query(PurchaseRequest).filter(PurchaseRequest.agent_id == agent.id).order_by(PurchaseRequest.id.desc()).limit(limit).all()
@@ -246,7 +282,9 @@ def _handle(db: Session, agent: Agent, msg: dict) -> dict | None:
     if method == "ping":
         return _rpc_result(id_, {})
     if method == "tools/list":
-        return _rpc_result(id_, {"tools": TOOLS})
+        from app.core.config import get_settings
+        # The one-time card tool is listed only when the server issues one-time cards.
+        return _rpc_result(id_, {"tools": [t for t in TOOLS if t["name"] != "get_one_time_card" or get_settings().one_time_cards]})
     if method == "tools/call":
         try:
             from app.models import utcnow
