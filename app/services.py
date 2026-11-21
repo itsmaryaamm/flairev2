@@ -193,6 +193,20 @@ def execute_payment(db: Session, company: Company, pr: PurchaseRequest, decision
     pr.decided_at = utcnow()
     db.flush()
     db.commit()
+    # Manual card drop: real money. Flaire has approved the purchase; the owner now pastes a one-time card made in their own bank.
+    if get_settings().manual_card_mode:
+        from app.manual_card import check_caps
+        over = check_caps(db, company, pr.amount)
+        if over:
+            pr.status = "failed"
+            pr.decision = {**pr.decision, "payment_error": over}
+            audit.record(db, company.id, actor_type="system", actor_id=None, actor_name="payment-service", event="payment.rejected", details={"request_id": pr.id, "reasons": [over]})
+            return None
+        pr.status = "awaiting_card"
+        pr.decision = {**pr.decision, "awaiting_card": {"amount": pr.amount, "limit_to_set": pr.amount}}
+        audit.record(db, company.id, actor_type="system", actor_id=None, actor_name="payment-service", event="payment.awaiting_card", details={"request_id": pr.id, "amount": pr.amount})
+        db.commit()
+        return None
     # PayPal checkout approval: a purchase a person approved is paid through PayPal Orders, so the approver confirms it with their own PayPal login.
     if card.provider == "paypal" and get_settings().paypal_checkout_approval and pr.approved_by_id is not None:
         return start_paypal_checkout(db, company, pr)

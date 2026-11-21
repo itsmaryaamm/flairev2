@@ -8,6 +8,7 @@ import type { PurchaseRequest } from '../types'
 import { NeedsYou } from '../components/home/NeedsYou'
 import { ErrorNote } from '../components/ErrorNote'
 import { PayPalApprove } from '../components/PayPalApprove'
+import { CardDrop } from '../components/CardDrop'
 import { ActivityRow } from '../components/activity/ActivityRow'
 
 /** Approvals: what is waiting for a person (calm when empty), then the decisions already made. */
@@ -50,6 +51,7 @@ export default function ApprovalsPage() {
           </div>
         }
       />
+      <CardDrop items={reqs.data ?? []} onDone={refresh} />
       <PayPalApprove items={reqs.data ?? []} />
       <section className="rounded-[20px] bg-white border border-[#EFEBE4] overflow-hidden">
         <div className="flex items-center justify-between px-[22px] pt-5 pb-2">

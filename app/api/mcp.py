@@ -111,6 +111,7 @@ OUTCOMES = {
     "settled": ("simulated_authorization", "Simulated authorization", "Allowed within your limits. This is a sandbox: the payment is simulated and no real money moved. Do not describe it as a completed payment."),
     "approved": ("simulated_authorization", "Approved, simulated", "Approved. Payment is simulated in the sandbox and no real money moved."),
     "pending_approval": ("pending_approval", "Pending approval", "A human must approve this in the Flaire dashboard. Do not retry. Tell the user it is pending."),
+    "awaiting_card": ("awaiting_card", "Approved, waiting for a card", "Flaire approved this. The owner must now add a one-time card for exactly this amount. Do not retry. Check again with get_purchase_status, then call get_one_time_card when it is ready."),
     "denied": ("denied", "Blocked", "Flaire blocked this request. Read the reasons and offer a compliant alternative or report back."),
     "rejected": ("denied", "Declined by a person", "A person declined this request. Do not retry."),
     "failed": ("failed", "Failed", "The simulated payment failed. Report the payment_error."),
@@ -176,7 +177,11 @@ def _budget(db: Session, agent: Agent) -> dict:
 def _pr_view(pr: PurchaseRequest) -> dict:
     out = purchase_out(pr).model_dump()
     outcome, label, message = OUTCOMES.get(out["status"], (out["status"], out["status"].replace("_", " ").capitalize(), ""))
-    return {"request_id": out["id"], "status": outcome, "outcome": label, "simulated": True, "payment_mode": "sandbox_simulated", "message": message, "internal_status": out["status"], "verdict": out["decision"].get("verdict"), "reasons": out["decision"].get("reasons", []), "flags": out.get("flags", []),
+    manual = bool(((out["decision"] or {}).get("one_time_card") or {}).get("manual"))
+    if manual and out["status"] == "completed":
+        outcome, label = "paid_with_one_time_card", "Approved, real one-time card ready"
+        message = "Real money. Flaire approved this and the owner added a one-time card for this exact amount. Call get_one_time_card once and complete the checkout. Do not repeat the card number in chat."
+    return {"request_id": out["id"], "status": outcome, "outcome": label, "simulated": not manual, "payment_mode": "real_one_time_card" if manual else "sandbox_simulated", "message": message, "internal_status": out["status"], "verdict": out["decision"].get("verdict"), "reasons": out["decision"].get("reasons", []), "flags": out.get("flags", []),
             "payment_error": out["decision"].get("payment_error"), "amount_sar": out["amount"] / 100, "merchant": out["merchant"],
             "category": out["category"], "created_at": out["created_at"], "approved_by": (out["approved_by"] or {}).get("full_name"),
             **_otc_summary(out["decision"])}
@@ -198,6 +203,15 @@ def _get_one_time_card(db: Session, agent: Agent, args: dict) -> dict:
     if not pr or pr.agent_id != agent.id:
         return _text({"error": "Request not found"}, True)
     otc = (pr.decision or {}).get("one_time_card")
+    if otc and otc.get("manual"):
+        from app.manual_card import CardDropError, reveal_once
+        try:
+            details = reveal_once(db, agent, pr)
+            pr.decision = {**pr.decision, "one_time_card": {**otc, "state": "USED"}}
+            db.commit()
+        except CardDropError as e:
+            return _text({"error": str(e)}, True)
+        return _text({"real_money": True, "note": "Real one-time card, usable once for exactly the approved amount. Type it into the merchant checkout. Never repeat it in chat or store it.", **details})
     if pr.status != "completed" or not otc:
         return _text({"error": "No one-time card for this request. It must be approved and paid with a one-time card first."}, True)
     if not s.one_time_card_reveal or "sandbox" not in s.lithic_base_url:
@@ -284,7 +298,7 @@ def _handle(db: Session, agent: Agent, msg: dict) -> dict | None:
     if method == "tools/list":
         from app.core.config import get_settings
         # The one-time card tool is listed only when the server issues one-time cards.
-        return _rpc_result(id_, {"tools": [t for t in TOOLS if t["name"] != "get_one_time_card" or get_settings().one_time_cards]})
+        return _rpc_result(id_, {"tools": [t for t in TOOLS if t["name"] != "get_one_time_card" or get_settings().one_time_cards or get_settings().manual_card_mode]})
     if method == "tools/call":
         try:
             from app.models import utcnow

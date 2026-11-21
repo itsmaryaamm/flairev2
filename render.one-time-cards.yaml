@@ -30,6 +30,13 @@ services:
         value: native
       - key: ONE_TIME_CARDS
         value: "true"
+      # Real money: the owner pastes a one-time card from their own bank for each approved purchase. Hard caps below are SAR halalas.
+      - key: MANUAL_CARD_MODE
+        value: "true"
+      - key: MANUAL_CARD_TOTAL_CAP
+        value: "7500"
+      - key: MANUAL_CARD_PER_PURCHASE_CAP
+        value: "3750"
       - key: ONE_TIME_CARD_REVEAL
         value: "true"
       - key: LITHIC_BASE_URL

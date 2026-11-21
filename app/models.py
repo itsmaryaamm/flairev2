@@ -476,3 +476,20 @@ class PolicyChange(Base):
     policy_version_id: Mapped[int | None] = mapped_column(ForeignKey("policy_versions.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class CardDrop(Base):
+    """A one-time card the owner pasted for one approved purchase. Encrypted, revealed once to the agent, then wiped."""
+    __tablename__ = "card_drops"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    purchase_request_id: Mapped[int] = mapped_column(ForeignKey("purchase_requests.id"), unique=True, index=True)
+    enc_payload: Mapped[str | None] = mapped_column(Text, nullable=True)  # Fernet token; None once wiped
+    last4: Mapped[str] = mapped_column(String(4))
+    exp_month: Mapped[str] = mapped_column(String(2))
+    exp_year: Mapped[str] = mapped_column(String(4))
+    created_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revealed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    wiped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

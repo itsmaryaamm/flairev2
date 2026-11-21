@@ -52,6 +52,11 @@ class Settings(BaseSettings):
     one_time_cards: bool = False
     # Lets the agent read the card number. Only honoured on the Lithic sandbox URL. Off by default.
     one_time_card_reveal: bool = False
+    # Manual card drop (real money, your own bank's one-time card). Off by default.
+    manual_card_mode: bool = False
+    manual_card_total_cap: int = 7500       # SAR halalas across all manual card purchases (7500 = SAR 75, about USD 20)
+    manual_card_per_purchase_cap: int = 3750  # SAR halalas per purchase (about USD 10)
+    manual_card_ttl_minutes: int = 15
     # Flaire amounts are SAR; Lithic sandbox cards are USD. Halalas are converted to cents at this rate before the issuer is called.
     fx_sar_usd: float = 3.75
 

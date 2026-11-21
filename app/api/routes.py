@@ -445,6 +445,28 @@ def get_purchase(pr_id: int, user: User = Depends(get_current_user), db: Session
     return purchase_out(_pr(db, user, pr_id))
 
 
+class CardDropIn(BaseModel):
+    number: str = Field(min_length=12, max_length=32)
+    exp_month: str = Field(min_length=1, max_length=2)
+    exp_year: str = Field(min_length=2, max_length=4)
+    cvv: str = Field(min_length=3, max_length=4)
+
+
+@router.post("/purchase-requests/{pr_id}/card-drop", tags=["purchases"])
+def card_drop(pr_id: int, body: CardDropIn, user: User = Depends(require_approver), db: Session = Depends(get_db)):
+    """Real money: paste the one-time card you made in your own bank for this approved purchase. Stored encrypted, shown to the agent once, then wiped."""
+    from app.manual_card import CardDropError, submit_card
+    pr = _pr(db, user, pr_id)
+    company = db.get(Company, user.company_id)
+    try:
+        drop = submit_card(db, company, user, pr, body.number, body.exp_month, body.exp_year, body.cvv)
+    except CardDropError as e:
+        db.rollback()
+        raise HTTPException(400, str(e))
+    db.commit()
+    return {"ok": True, "request_id": pr.id, "last4": drop.last4, "expires_at": drop.expires_at, "status": pr.status}
+
+
 @router.get("/approvals", response_model=list[PurchaseRequestOut], tags=["approvals"])
 def list_approvals(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     q = db.query(PurchaseRequest).filter(PurchaseRequest.company_id == user.company_id, PurchaseRequest.status == "pending_approval")

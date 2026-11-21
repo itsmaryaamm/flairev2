@@ -187,6 +187,7 @@ export type PurchaseStatus =
   | 'approved'
   | 'pending_approval'
   | 'awaiting_paypal'
+  | 'awaiting_card'
   | 'denied'
   | 'completed'
   | 'failed'
