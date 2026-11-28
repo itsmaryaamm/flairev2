@@ -102,6 +102,30 @@ TOOLS = [
 USD_TO_SAR = 3.75
 
 # What the AI is told for each internal status. Nothing here ever says "paid": the sandbox moves no real money.
+
+_RW = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+V3_TOOLS = [
+    {"name": "execute_purchase", "title": "Check or start payment for an approved purchase",
+     "description": ("After request_purchase says approved, call this to see the real payment progress. Flaire pays through the owner's secure local executor; you never see or handle card details. "
+                     "Idempotent: calling it again never charges twice. Report only the state it returns. PAYMENT_CONFIRMED means the payment was confirmed; anything else is not paid."),
+     "annotations": {**_RW, "title": "Check or start payment"}, "inputSchema": {"type": "object", "required": ["request_id"], "properties": {"request_id": {"type": "integer"}}}},
+    {"name": "get_spending_policy", "title": "Get my spending policy",
+     "description": "Your limits, approval threshold, allowed categories and whether live payments are on. Read only.",
+     "annotations": {**_RO, "title": "Get my spending policy"}, "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "cancel_purchase", "title": "Cancel a purchase",
+     "description": "Cancel your own request that has not started paying yet. A payment that already started cannot be cancelled here.",
+     "annotations": {**_RW, "title": "Cancel a purchase"}, "inputSchema": {"type": "object", "required": ["request_id"], "properties": {"request_id": {"type": "integer"}}}},
+]
+
+V3_OUTCOMES = {
+    "authorized": ("authorized", "Approved, payment queued", "Flaire approved this. The owner's local executor will pay. Nothing is paid yet. Call execute_purchase to follow progress."),
+    "executing": ("executing", "Paying now", "The executor is paying at the merchant. Nothing is confirmed yet. Do not retry."),
+    "authentication_required": ("authentication_required", "Bank authentication needed", "The bank or merchant needs the owner to confirm on their own device. Tell the user. Do not retry."),
+    "unknown": ("unknown", "Outcome not confirmed", "The payment may or may not have gone through. Do not retry. The owner will check the bank."),
+    "completed": ("payment_confirmed", "Payment confirmed", "The merchant or bank confirmed this payment. It is real money."),
+    "failed": ("failed", "Not paid", "The payment did not complete. Report the payment_error. No money was charged unless it says otherwise."),
+}
+
 OUTCOMES = {
     "completed": ("simulated_authorization", "Simulated authorization", "Allowed within your limits. This is a sandbox: the payment is simulated and no real money moved. Do not describe it as a completed payment."),
     "settled": ("simulated_authorization", "Simulated authorization", "Allowed within your limits. This is a sandbox: the payment is simulated and no real money moved. Do not describe it as a completed payment."),
@@ -170,7 +194,17 @@ def _budget(db: Session, agent: Agent) -> dict:
 
 
 def _pr_view(pr: PurchaseRequest) -> dict:
+    from app.core.config import get_settings
     out = purchase_out(pr).model_dump()
+    if get_settings().v3_real_money:
+        from sqlalchemy.orm import object_session
+        from app.models import PaymentJob
+        from app.v3 import view as v3_view
+        job = object_session(pr).query(PaymentJob).filter(PaymentJob.purchase_request_id == pr.id).first()
+        o, l, m = V3_OUTCOMES.get(out["status"], OUTCOMES.get(out["status"], (out["status"], out["status"].replace("_", " ").capitalize(), "")))
+        return {"request_id": out["id"], "status": o, "outcome": l, "live": True, "simulated": False, "payment_mode": "live_real_card", "message": m, "internal_status": out["status"],
+                "payment": v3_view(job, pr), "verdict": out["decision"].get("verdict"), "reasons": out["decision"].get("reasons"), "payment_error": out["decision"].get("payment_error"),
+                "amount_sar": out["amount"] / 100, "merchant": out["merchant"], "category": out["category"]}
     outcome, label, message = OUTCOMES.get(out["status"], (out["status"], out["status"].replace("_", " ").capitalize(), ""))
     return {"request_id": out["id"], "status": outcome, "outcome": label, "simulated": True, "payment_mode": "sandbox_simulated", "message": message, "internal_status": out["status"], "verdict": out["decision"].get("verdict"), "reasons": out["decision"].get("reasons", []), "flags": out.get("flags", []),
             "payment_error": out["decision"].get("payment_error"), "amount_sar": out["amount"] / 100, "merchant": out["merchant"],
@@ -195,7 +229,15 @@ def _call_tool(db: Session, agent: Agent, name: str, args: dict) -> dict:
         if amount > MAX_PURCHASE_HALALAS:
             return _text({"error": f"amount_sar must be at most {MAX_PURCHASE_HALALAS // 100:,}"}, True)
         company = db.get(Company, agent.company_id)
-        pr = submit_purchase_request(db, company, agent, amount=amount, merchant=(str(args.get("merchant") or "").strip() or "Unknown")[:200],
+        extra = None
+        from app.core.config import get_settings as _gs
+        if _gs().v3_real_money:
+            from app.v3 import V3Error, validate_checkout_url
+            try:
+                extra = {"v3": {"checkout_url": validate_checkout_url(str(args.get("checkout_url") or ""))}}
+            except V3Error as e:
+                return _text({"error": str(e)}, True)
+        pr = submit_purchase_request(db, company, agent, amount=amount, extra_decision=extra, merchant=(str(args.get("merchant") or "").strip() or "Unknown")[:200],
                                      category=str(args.get("category") or "other")[:60], description=str(args.get("description") or "")[:2000], card_id=None,
                                      source="mcp", client_ip=CURRENT_IP.get())
         view = _pr_view(pr)
@@ -203,6 +245,26 @@ def _call_tool(db: Session, agent: Agent, name: str, args: dict) -> dict:
             view["requested"] = f"USD {float(raw):,.2f} converted to SAR {amount / 100:,.2f} at {USD_TO_SAR}"
         view["what_to_do"] = view["message"]
         return _text(view, is_error=pr.status in ("denied", "failed"))
+    if name in ("execute_purchase", "cancel_purchase", "get_spending_policy"):
+        from app.core.config import get_settings as _gs2
+        if not _gs2().v3_real_money:
+            return _text({"error": "Live payments are not enabled on this server."}, True)
+        if name == "get_spending_policy":
+            b = _budget(db, agent)
+            return _text({"mode": "live", **{k: b[k] for k in ("per_transaction_limit_sar", "monthly_limit_sar", "spent_this_month_sar", "needs_human_approval_at_or_above_sar", "allowed_categories")}, "live_ceiling_sar": _gs2().v3_hard_cap_per_purchase / 100})
+        pr = db.get(PurchaseRequest, int(args.get("request_id", 0)))
+        if not pr or pr.agent_id != agent.id:
+            return _text({"error": "Request not found"}, True)
+        if name == "cancel_purchase":
+            from app.v3 import cancel_job
+            ok = cancel_job(db, db.get(Company, agent.company_id), pr)
+            db.commit()
+            return _text({**_pr_view(pr), "cancelled": ok}, not ok)
+        from app.v3 import create_job
+        if pr.status == "approved":
+            create_job(db, db.get(Company, agent.company_id), pr)
+            db.commit()
+        return _text(_pr_view(pr))
     if name == "get_agent_context":
         b = _budget(db, agent)
         return _text({"connected_as": b["agent"], "company": b["company"], "role": b["role"], "mode": "sandbox",
@@ -246,6 +308,16 @@ def _handle(db: Session, agent: Agent, msg: dict) -> dict | None:
     if method == "ping":
         return _rpc_result(id_, {})
     if method == "tools/list":
+        from app.core.config import get_settings
+        if get_settings().v3_real_money:
+            import copy
+            base = [copy.deepcopy({**t, "description": t["description"].replace("This is a sandbox: every outcome is simulated and no real money moves. ", "This is LIVE: approved purchases are paid with real money by the owner's secure executor. ").replace("simulated_authorization (allowed within your limits)", "authorized (allowed within your limits, payment queued)")}) if t["name"] == "request_purchase" else t for t in TOOLS]
+            for t in base:
+                if t["name"] == "request_purchase":
+                    t = t.setdefault("inputSchema", {})
+                    t["properties"] = {**t["properties"], "checkout_url": {"type": "string", "description": "The https link of the merchant's checkout page for exactly this purchase. Required for live payments."}}
+                    t["required"] = [*t.get("required", []), "checkout_url"]
+            return _rpc_result(id_, {"tools": [*base, *V3_TOOLS]})
         return _rpc_result(id_, {"tools": TOOLS})
     if method == "tools/call":
         try:

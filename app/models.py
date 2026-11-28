@@ -476,3 +476,41 @@ class PolicyChange(Base):
     policy_version_id: Mapped[int | None] = mapped_column(ForeignKey("policy_versions.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class LocalExecutor(Base):
+    """A payment executor running on the owner's own computer. It alone holds the real card; the cloud never does."""
+    __tablename__ = "local_executors"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    signing_secret_enc: Mapped[str] = mapped_column(Text)  # Fernet; the executor verifies every job signature with it
+    card_nickname: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    card_network: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    card_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="active")  # active | disabled
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PaymentJob(Base):
+    """One real payment attempt for one approved purchase. State only moves forward; money is reserved until the outcome is verified."""
+    __tablename__ = "payment_jobs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    purchase_request_id: Mapped[int] = mapped_column(ForeignKey("purchase_requests.id"), unique=True, index=True)
+    executor_id: Mapped[int | None] = mapped_column(ForeignKey("local_executors.id"), nullable=True)
+    state: Mapped[str] = mapped_column(String(30), index=True, default="AUTHORIZED")
+    checkout_url: Mapped[str] = mapped_column(String(1000))
+    amount: Mapped[int] = mapped_column(Integer)  # SAR halalas, the approved ceiling
+    currency: Mapped[str] = mapped_column(String(3), default="SAR")
+    nonce: Mapped[str] = mapped_column(String(40), unique=True)
+    reserved: Mapped[bool] = mapped_column(Boolean, default=True)
+    merchant_amount_minor: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    merchant_currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    merchant_ref: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    events: Mapped[list] = mapped_column(JSON, default=list)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

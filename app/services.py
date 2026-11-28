@@ -44,7 +44,7 @@ def build_authorization_request(db: Session, company: Company, agent: Agent, pr:
     ten_min_ago = datetime.now(timezone.utc) - timedelta(minutes=10)
     duplicate = (db.query(PurchaseRequest).filter(PurchaseRequest.agent_id == agent.id, PurchaseRequest.id != pr.id, PurchaseRequest.created_at >= ten_min_ago,
                                                   PurchaseRequest.merchant == pr.merchant, PurchaseRequest.amount == pr.amount,
-                                                  PurchaseRequest.status.in_(["completed", "approved", "pending_approval"])).count() > 0)
+                                                  PurchaseRequest.status.in_(["completed", "approved", "pending_approval", "authorized", "executing", "authentication_required", "unknown"])).count() > 0)
     merchant_is_new = (db.query(PurchaseRequest).filter(PurchaseRequest.company_id == company.id, PurchaseRequest.id != pr.id,
                                                         PurchaseRequest.status == "completed", func.lower(PurchaseRequest.merchant) == pr.merchant.lower()).count() == 0)
     return AuthorizationRequest(
@@ -67,7 +67,7 @@ def decision_to_dict(d: Decision) -> dict:
 
 
 def submit_purchase_request(db: Session, company: Company, agent: Agent, *, amount: int, merchant: str, category: str, description: str, card_id: int | None,
-                            source: str = "api", client_ip: str | None = None) -> PurchaseRequest:
+                            source: str = "api", client_ip: str | None = None, extra_decision: dict | None = None) -> PurchaseRequest:
     ensure_period(db, company)
     from app.core.categorize import categorize
     category_final, how = categorize(merchant, category, description)
@@ -83,7 +83,7 @@ def submit_purchase_request(db: Session, company: Company, agent: Agent, *, amou
     decision = engine.authorize(build_authorization_request(db, company, agent, pr, category_given=category if how != "given" else None))
     from app.policy import current_policy_version_id
     pr.policy_version_id = current_policy_version_id(db, company)  # the exact rules this decision was judged against
-    pr.decision = {**decision_to_dict(decision), "policy_version": company.policy_version}
+    pr.decision = {**decision_to_dict(decision), "policy_version": company.policy_version, **(extra_decision or {})}
     pr.decided_at = utcnow()
     pr.status = {"approved": "approved", "denied": "denied", "pending_approval": "pending_approval"}[decision.verdict]
     audit.record(db, company.id, actor_type="system", actor_id=None, actor_name=f"engine:{decision.engine}", event=f"decision.{decision.verdict}",
@@ -170,6 +170,13 @@ def execute_payment(db: Session, company: Company, pr: PurchaseRequest, decision
         pr.status = "failed"
         pr.decision = {**pr.decision, "payment_error": "; ".join(reasons)}
         audit.record(db, company.id, actor_type="system", actor_id=None, actor_name="payment-service", event="payment.rejected", details={"request_id": pr.id, "reasons": reasons})
+        return None
+
+    # V3 real money: queue a signed job for the local executor. Flaire never holds the card and never marks anything paid by itself.
+    if get_settings().v3_real_money:
+        from app.v3 import create_job
+        create_job(db, company, pr)
+        db.commit()
         return None
 
     # Gate 2: a card.

@@ -8,6 +8,7 @@ from app.api.asa import router as asa_router
 from app.api.auth_extra import router as auth_extra_router
 from app.api.finance import router as finance_router
 from app.api.mcp import router as mcp_router
+from app.api.executor import router as executor_router
 from app.api.oauth import router as oauth_router, well_known
 from app.api.platform import router as platform_router
 from app.api.policy import router as policy_router
@@ -72,6 +73,7 @@ app.include_router(account_router, prefix="/api/v1")
 app.include_router(team_router, prefix="/api/v1")
 app.include_router(asa_router, prefix="/api/v1")
 app.include_router(mcp_router, prefix="/api/v1")
+app.include_router(executor_router, prefix="/api/v1")
 app.include_router(webhooks_router, prefix="/api/v1")
 app.include_router(oauth_router, prefix="/api/v1")
 app.include_router(policy_router, prefix="/api/v1")

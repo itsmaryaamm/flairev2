@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     lithic_api_key: str | None = None
     lithic_base_url: str = "https://sandbox.lithic.com/v1"
     lithic_webhook_secret: str | None = None
+    # V3 real money: approved purchases become jobs for a local executor that holds the card. Off by default.
+    v3_real_money: bool = False
+    v3_hard_cap_per_purchase: int = 2000   # SAR halalas, absolute ceiling per live purchase (SAR 20)
+    v3_job_ttl_minutes: int = 20
     # Flaire amounts are SAR; Lithic sandbox cards are USD. Halalas are converted to cents at this rate before the issuer is called.
     fx_sar_usd: float = 3.75
 
