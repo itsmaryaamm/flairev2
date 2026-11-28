@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { Search, Plus, LayoutGrid, Users, CreditCard, ShieldCheck, Landmark, Plug, SlidersHorizontal, Server, ShieldAlert } from 'lucide-react'
+import { Search, Plus, LayoutGrid, Users, CreditCard, ShieldCheck, Landmark, Plug, SlidersHorizontal, Server, ShieldAlert, Radio } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { api } from '../lib/api'
@@ -23,6 +23,7 @@ export const OPERATE: NavItem[] = [
   { to: '/employees', label: 'AI workforce', icon: Users },
   { to: '/spending', label: 'Spending', icon: CreditCard },
   { to: '/approvals', label: 'Approvals', icon: ShieldCheck },
+  { to: '/live', label: 'Live payments', icon: Radio },
 ]
 export const MANAGE: NavItem[] = [
   { to: '/finance', label: 'Finance', icon: Landmark, admin: true },
@@ -43,6 +44,7 @@ const TITLES: { match: (p: string) => boolean; title: string; sub: string }[] = 
   { match: (p) => p.startsWith('/employees/'), title: 'AI employee', sub: 'Card, limits and history' },
   { match: (p) => p.startsWith('/employees'), title: 'AI workforce', sub: 'Every AI employee, its card and its limits' },
   { match: (p) => p.startsWith('/spending'), title: 'Spending', sub: 'Every request and what Flaire decided' },
+  { match: (p) => p.startsWith('/live'), title: 'Live payments', sub: 'Real card payments, your payment executor and what the bank returned' },
   { match: (p) => p.startsWith('/approvals'), title: 'Approvals', sub: 'Requests that need a person, and past decisions' },
   { match: (p) => p.startsWith('/finance'), title: 'Finance', sub: 'Month close, VAT and exports' },
   { match: (p) => p.startsWith('/connections'), title: 'Connections', sub: 'Connect Claude or ChatGPT, payments and the phone app' },
