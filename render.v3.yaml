@@ -1,7 +1,4 @@
 # V3 real money API. Separate from the submitted project's services. Render: New > Blueprint > this repo, branch v3-real-money, path render.v3.yaml.
-databases:
-  - name: flaire-v3-db
-    plan: free
 services:
   - type: web
     name: flaire-v3-api
@@ -14,9 +11,7 @@ services:
       - key: ENV
         value: prod
       - key: DATABASE_URL
-        fromDatabase:
-          name: flaire-v3-db
-          property: connectionString
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: RECEIPT_SECRET
