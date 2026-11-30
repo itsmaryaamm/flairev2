@@ -1,6 +1,7 @@
+from .payhip import PayhipAdapter
 from .stripe_checkout import StripeCheckoutAdapter
 
-ADAPTERS = [StripeCheckoutAdapter()]
+ADAPTERS = [StripeCheckoutAdapter(), PayhipAdapter()]
 
 
 def adapter_for(url: str):
